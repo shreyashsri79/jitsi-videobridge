@@ -350,9 +350,9 @@ class RelayMessageTransport(
             }
         }
 
-        // This check avoids trying to establish a new WS when the closing of the existing WS races the signaling to
-        // expire the relay. 1001 with RELAY_CLOSED means that the remote side willingly closed the socket.
-        if (statusCode != 1001 || reason != RELAY_CLOSED) {
+        // Only the active relay has a URL to reconnect to. A 1001 with RELAY_CLOSED means the peer expired
+        // the relay, so don't reconnect even if local expiration signaling hasn't arrived yet.
+        if (isActive && (statusCode != 1001 || reason != RELAY_CLOSED)) {
             doConnect()
         }
     }
