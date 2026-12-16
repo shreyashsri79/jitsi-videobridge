@@ -506,16 +506,19 @@ public class EndpointMessageTransport
         {
             if (webSocket != null)
             {
-                //  1001 indicates that an endpoint is "going away", such as a server
-                //  going down or a browser having navigated away from a page.
-                Session session = webSocket.getSession();
-                if (session != null)
-                {
-                    session.close(CloseStatus.SHUTDOWN, "endpoint closed", Callback.NOOP);
-                }
+                closeWebSocket(webSocket);
                 webSocket = null;
                 getLogger().debug(() -> "Endpoint expired, closed colibri web-socket.");
             }
+        }
+    }
+
+    private static void closeWebSocket(ColibriWebSocket ws)
+    {
+        Session session = ws.getSession();
+        if (session != null)
+        {
+            session.close(CloseStatus.SHUTDOWN, "endpoint closed", Callback.NOOP);
         }
     }
 
