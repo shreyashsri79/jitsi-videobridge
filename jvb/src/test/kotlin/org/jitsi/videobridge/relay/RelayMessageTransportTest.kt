@@ -24,11 +24,26 @@ import org.jitsi.utils.logging2.createLogger
 import org.jitsi.videobridge.datachannel.DataChannel
 import org.jitsi.videobridge.message.ConnectionStats
 import org.jitsi.videobridge.message.ForwardedSourcesMessage
+import org.jitsi.videobridge.websocket.ColibriWebSocket
 
 class RelayMessageTransportTest : ShouldSpec() {
     override fun isolationMode() = IsolationMode.InstancePerLeaf
 
     init {
+        context("A passive relay") {
+            should("wait for the peer to reconnect after an unexpected WebSocket close") {
+                val transport = RelayMessageTransport(mockk(relaxed = true), mockk(relaxed = true), createLogger())
+                val ws = mockk<ColibriWebSocket>(relaxed = true)
+                transport.webSocketConnected(ws)
+                transport.isConnected shouldBe true
+
+                transport.webSocketClosed(ws, 1006, "connection lost")
+                transport.isConnected shouldBe false
+
+                transport.webSocketConnected(mockk(relaxed = true))
+                transport.isConnected shouldBe true
+            }
+        }
         context("Messages that the data channel does not accept") {
             val transport = RelayMessageTransport(mockk(relaxed = true), mockk(relaxed = true), createLogger())
             // The transport keeps only a weak reference to the data channel.
