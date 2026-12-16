@@ -173,7 +173,7 @@ class ColibriWebSocketServlet
             }
 
             String pwd = getPwd(request.getRequestURI().getQuery());
-            if (!relay.acceptWebSocket(pwd))
+            if (pwd == null || !relay.acceptWebSocket(pwd))
             {
                 response.sendError(403, authFailed);
                 return null;
@@ -193,7 +193,7 @@ class ColibriWebSocketServlet
             }
 
             String pwd = getPwd(request.getRequestURI().getQuery());
-            if (!endpoint.acceptWebSocket(pwd))
+            if (pwd == null || !endpoint.acceptWebSocket(pwd))
             {
                 response.sendError(403, authFailed);
                 return null;
