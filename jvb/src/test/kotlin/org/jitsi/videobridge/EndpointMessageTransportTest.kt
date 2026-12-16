@@ -16,6 +16,7 @@
 package org.jitsi.videobridge
 
 import io.kotest.core.spec.IsolationMode
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -37,6 +38,7 @@ import org.jitsi.videobridge.message.LastNMessage
 import org.jitsi.videobridge.message.ReceiverVideoConstraintsMessage
 import org.jitsi.videobridge.metrics.VideobridgeMetrics
 import org.jitsi.videobridge.util.LogCapture
+import kotlin.time.Duration.Companion.seconds
 
 class EndpointMessageTransportTest : ShouldSpec() {
     override fun isolationMode() = IsolationMode.InstancePerLeaf
@@ -283,6 +285,21 @@ class EndpointMessageTransportTest : ShouldSpec() {
                     log.text shouldContain "Invalid message received"
                     log.text shouldNotContain secret
                 }
+            }
+        }
+        context("Closing the transport") {
+            should("drop the messages that arrive afterwards") {
+                val (conference, transport) = setup("abcdef01")
+                val json = """{"colibriClass":"EndpointMessage","to":"","msgPayload":"x"}"""
+
+                transport.onMessage(null, json)
+                eventually(5.seconds) { verify(exactly = 1) { conference.sendMessage(any(), any(), true) } }
+
+                transport.close()
+                transport.onMessage(null, json)
+                Thread.sleep(500)
+
+                verify(exactly = 1) { conference.sendMessage(any(), any(), true) }
             }
         }
         context("Messages that the data channel does not accept") {
