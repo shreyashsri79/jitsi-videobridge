@@ -272,7 +272,8 @@ class RelayMessageTransport(
     // datachannel)
     private fun getActiveTransportChannel(): Any? {
         val dataChannel = dataChannel.get()
-        val webSocket = webSocket
+        // doConnect stores the socket before the asynchronous upgrade completes.
+        val webSocket = webSocket?.takeIf { it.session != null }
         var dst: Any? = null
         if (webSocketLastActive) {
             dst = webSocket
