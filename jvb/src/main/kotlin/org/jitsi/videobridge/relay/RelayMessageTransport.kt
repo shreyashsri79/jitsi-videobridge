@@ -68,9 +68,12 @@ class RelayMessageTransport(
     private var url: String? = null
 
     /**
-     * Use to synchronize access to [webSocket]
+     * Used to synchronize WebSocket lifecycle changes.
      */
     private val webSocketSyncRoot = Any()
+
+    /** Whether the transport has been closed, guarded by [webSocketSyncRoot]. */
+    private var closed = false
 
     /**
      * Whether the last active transport channel (i.e. the last to receive a
@@ -92,27 +95,31 @@ class RelayMessageTransport(
      * Connect the bridge channel message to the websocket URL specified
      */
     fun connectToWebsocket(url: String) {
-        if (this.url != null && this.url == url) {
-            return
-        }
-        this.url = url
+        synchronized(webSocketSyncRoot) {
+            if (closed || this.url == url) {
+                return
+            }
+            this.url = url
 
-        doConnect()
+            doConnect()
+        }
     }
 
     private fun doConnect() {
-        val url = this.url ?: throw IllegalStateException("Cannot connect Relay transport when no URL set")
-
-        webSocket?.let {
-            logger.warn("Re-connecting while webSocket != null, possible leak.")
-            webSocket = null
-        }
-
-        ColibriWebSocket(relay.id, this).also {
-            webSocketClient.connect(it, URI(url), ClientUpgradeRequest())
-            synchronized(webSocketSyncRoot) {
-                webSocket = it
+        synchronized(webSocketSyncRoot) {
+            if (closed) {
+                return
             }
+            val url = this.url ?: throw IllegalStateException("Cannot connect Relay transport when no URL set")
+
+            webSocket?.let {
+                logger.warn("Re-connecting while webSocket != null, possible leak.")
+                webSocket = null
+            }
+
+            val ws = ColibriWebSocket(relay.id, this)
+            webSocketClient.connect(ws, URI(url), ClientUpgradeRequest())
+            webSocket = ws
         }
     }
 
@@ -306,6 +313,12 @@ class RelayMessageTransport(
      */
     override fun webSocketConnected(ws: ColibriWebSocket) {
         synchronized(webSocketSyncRoot) {
+            // The relay may have expired while the WebSocket upgrade was in progress.
+            if (closed) {
+                ws.session?.close(CloseStatus.SHUTDOWN, RELAY_CLOSED, Callback.NOOP)
+                return
+            }
+
             // If we already have a web-socket, discard it and use the new one.
             if (ws != webSocket) {
                 if (webSocket != null) {
@@ -368,6 +381,7 @@ class RelayMessageTransport(
      */
     override fun close() {
         synchronized(webSocketSyncRoot) {
+            closed = true
             if (webSocket != null) {
                 // 410 Gone indicates that the resource requested is no longer
                 // available and will not be available again.
