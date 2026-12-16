@@ -56,9 +56,12 @@ public class EndpointMessageTransport
     private ColibriWebSocket webSocket;
 
     /**
-     * User to synchronize access to {@link #webSocket}
+     * Used to synchronize WebSocket lifecycle changes.
      */
     private final Object webSocketSyncRoot = new Object();
+
+    /** Whether the transport has been closed, guarded by {@link #webSocketSyncRoot}. */
+    private boolean closed;
 
     /**
      * Whether the last active transport channel (i.e. the last to receive a
@@ -338,6 +341,13 @@ public class EndpointMessageTransport
     {
         synchronized (webSocketSyncRoot)
         {
+            // The endpoint may have expired while the WebSocket upgrade was in progress.
+            if (closed)
+            {
+                closeWebSocket(ws);
+                return;
+            }
+
             // If we already have a web-socket, discard it and use the new one.
             if (webSocket != null)
             {
@@ -420,6 +430,7 @@ public class EndpointMessageTransport
     {
         synchronized (webSocketSyncRoot)
         {
+            closed = true;
             if (webSocket != null)
             {
                 closeWebSocket(webSocket);
