@@ -502,6 +502,7 @@ public class EndpointMessageTransport
     @Override
     public void close()
     {
+        super.close();
         synchronized (webSocketSyncRoot)
         {
             if (webSocket != null)

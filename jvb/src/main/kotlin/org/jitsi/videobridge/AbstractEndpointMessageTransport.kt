@@ -124,7 +124,13 @@ abstract class AbstractEndpointMessageTransport(parentLogger: Logger) : MessageH
         return "The data channel did not accept ${byType.values.sum()} messages, by type: $byType"
     }
 
-    open fun close() {}
+    /**
+     * Closes this transport. Messages that were received but not yet handled are dropped, and later ones are ignored,
+     * because the endpoint or relay that owns this transport has expired. Subclasses must call this.
+     */
+    open fun close() {
+        incomingMessageQueue.close()
+    }
 
     open val debugState: ObjectNode
         get() = JsonNodeFactory.instance.objectNode().apply {
