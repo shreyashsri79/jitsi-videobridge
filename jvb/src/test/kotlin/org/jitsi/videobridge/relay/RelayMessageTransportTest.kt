@@ -20,15 +20,54 @@ import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.jitsi.utils.logging2.createLogger
 import org.jitsi.videobridge.datachannel.DataChannel
 import org.jitsi.videobridge.message.ConnectionStats
 import org.jitsi.videobridge.message.ForwardedSourcesMessage
+import org.jitsi.videobridge.websocket.ColibriWebSocket
 
 class RelayMessageTransportTest : ShouldSpec() {
     override fun isolationMode() = IsolationMode.InstancePerLeaf
 
     init {
+        context("A relay websocket awaiting its session") {
+            val transport = RelayMessageTransport(mockk(relaxed = true), mockk(relaxed = true), createLogger())
+            val webSocket = mockk<ColibriWebSocket>(relaxed = true) {
+                every { session } returns null
+            }
+            transport.webSocketConnected(webSocket)
+            val message = ConnectionStats(1000)
+
+            should("stay disconnected and drop messages when no data channel is available") {
+                transport.isConnected shouldBe false
+                transport.sendMessage(message)
+                transport.debugState["numOutgoingMessagesDropped"].asInt() shouldBe 1
+                transport.debugState["sent_counts"].has("ConnectionStats") shouldBe false
+            }
+            should("send through a ready data channel") {
+                val dataChannel = mockk<DataChannel>(relaxed = true) {
+                    every { isReady } returns true
+                    every { sendString(any()) } returns true
+                }
+                transport.setDataChannel(dataChannel)
+
+                transport.isConnected shouldBe true
+                transport.sendMessage(message)
+                verify(exactly = 1) { dataChannel.sendString(message.toJson()) }
+                verify(exactly = 0) { webSocket.sendString(message.toJson()) }
+                transport.debugState["sent_counts"]["ConnectionStats"].asLong() shouldBe 1
+            }
+            should("send through the websocket once the session is available") {
+                every { webSocket.session } returns mockk()
+
+                transport.isConnected shouldBe true
+                transport.sendMessage(message)
+                verify(exactly = 1) { webSocket.sendString(message.toJson()) }
+                transport.debugState["sent_counts"]["ConnectionStats"].asLong() shouldBe 1
+            }
+        }
+
         context("Messages that the data channel does not accept") {
             val transport = RelayMessageTransport(mockk(relaxed = true), mockk(relaxed = true), createLogger())
             // The transport keeps only a weak reference to the data channel.
