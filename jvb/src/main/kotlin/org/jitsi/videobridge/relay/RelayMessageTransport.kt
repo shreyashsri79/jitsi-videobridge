@@ -366,6 +366,7 @@ class RelayMessageTransport(
      * {@inheritDoc}
      */
     override fun close() {
+        super.close()
         synchronized(webSocketSyncRoot) {
             if (webSocket != null) {
                 // 410 Gone indicates that the resource requested is no longer
