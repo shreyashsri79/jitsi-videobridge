@@ -23,17 +23,36 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.eclipse.jetty.websocket.api.Session
+import org.eclipse.jetty.websocket.core.CloseStatus
 import org.jitsi.utils.logging2.createLogger
 import org.jitsi.videobridge.datachannel.DataChannel
 import org.jitsi.videobridge.message.ConnectionStats
 import org.jitsi.videobridge.message.EndpointMessage
 import org.jitsi.videobridge.message.ForwardedSourcesMessage
 import org.jitsi.videobridge.util.LogCapture
+import org.jitsi.videobridge.websocket.ColibriWebSocket
 
 class EndpointMessageTransportTest : ShouldSpec() {
     override fun isolationMode() = IsolationMode.InstancePerLeaf
 
     init {
+        context("A WebSocket upgrade that completes after the transport closes") {
+            should("close the session without reconnecting or sending a ServerHello") {
+                val (_, transport) = setup("abcdef01")
+                val session = mockk<Session>(relaxed = true)
+                val ws = mockk<ColibriWebSocket>(relaxed = true) {
+                    every { this@mockk.session } returns session
+                }
+
+                transport.close()
+                transport.webSocketConnected(ws)
+
+                transport.isConnected shouldBe false
+                verify(exactly = 1) { session.close(CloseStatus.SHUTDOWN, "endpoint closed", any()) }
+                verify(exactly = 0) { ws.sendString(any()) }
+            }
+        }
         context("The transcriber ID") {
             should("be the value clients match on") {
                 // The bridge's transcription results carry it as from, and lib-jitsi-meet compares it as a literal.
