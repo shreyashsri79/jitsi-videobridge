@@ -15,6 +15,7 @@
  */
 package org.jitsi.videobridge
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.IsolationMode
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.ShouldSpec
@@ -29,6 +30,7 @@ import org.jitsi.utils.logging2.createLogger
 import org.jitsi.utils.ms
 import org.jitsi.utils.secs
 import org.jitsi.utils.time.FakeClock
+import org.jitsi.videobridge.AbstractEndpointMessageTransport.EndpointMessageTransportEventHandler
 import org.jitsi.videobridge.datachannel.DataChannel
 import org.jitsi.videobridge.message.ConnectionStats
 import org.jitsi.videobridge.message.EndpointMessage
@@ -300,6 +302,22 @@ class EndpointMessageTransportTest : ShouldSpec() {
                 Thread.sleep(500)
 
                 verify(exactly = 1) { conference.sendMessage(any(), any(), true) }
+            }
+        }
+        context("Setting a ready data channel") {
+            should("install the message listener even if the connection handler throws") {
+                val endpoint = mockk<Endpoint>(relaxed = true)
+                val failure = RuntimeException("Connection handler failed")
+                val eventHandler = mockk<EndpointMessageTransportEventHandler> {
+                    every { endpointMessageTransportConnected(endpoint) } throws failure
+                }
+                val transport = EndpointMessageTransport(endpoint, eventHandler, createLogger(), FakeClock())
+                val dataChannel = mockk<DataChannel>(relaxed = true) {
+                    every { isReady } returns true
+                }
+
+                shouldThrow<RuntimeException> { transport.setDataChannel(dataChannel) } shouldBe failure
+                verify(exactly = 1) { dataChannel.onDataChannelMessage(transport) }
             }
         }
         context("Messages that the data channel does not accept") {
