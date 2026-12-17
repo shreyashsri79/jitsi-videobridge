@@ -22,7 +22,6 @@ import org.jitsi.videobridge.rest.annotations.*;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.*;
 import jakarta.ws.rs.core.Response;
-import java.net.*;
 
 /**
  * We moved /colibri/debug to /debug.
@@ -47,11 +46,12 @@ public class Debug
 
     private Response create301(String path, UriInfo uriInfo)
     {
-        String target = uriInfo.getBaseUri() + "debug/" + path;
-        if (uriInfo.getQueryParameters().get("full") != null)
+        UriBuilder target = uriInfo.getBaseUriBuilder().path("debug").path(path);
+        String full = uriInfo.getQueryParameters().getFirst("full");
+        if (full != null)
         {
-            target += "?full=" + uriInfo.getQueryParameters().get("full");
+            target.queryParam("full", full);
         }
-        return Response.status(301).location(URI.create(target)).build();
+        return Response.status(301).location(target.build()).build();
     }
 }
