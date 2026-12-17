@@ -24,6 +24,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import org.jitsi.ConfigTest
 import org.jitsi.config.withNewConfig
+import org.jitsi.nlj.rtp.RtpExtension
+import org.jitsi.nlj.rtp.RtpExtensionType
 import org.jitsi.utils.MediaType
 import org.jitsi.utils.logging2.LoggerImpl
 import org.jitsi.utils.logging2.createLogger
@@ -182,6 +184,29 @@ class Colibri2ConferenceHandlerTest : ConfigTest() {
             }
         }
 
+        context("A request with an invalid RTP header extension ID") {
+            listOf("abc", "128").forEach { invalidId ->
+                should("ignore ID '$invalidId' and apply the following extension") {
+                    val media = Media.getBuilder().setType(MediaType.AUDIO)
+                        .addRtpHdrExt(headerExtension(invalidId, RtpExtensionType.MID))
+                        .addRtpHdrExt(headerExtension("1", RtpExtensionType.SSRC_AUDIO_LEVEL))
+                        .build()
+                    val endpoint = Colibri2Endpoint.getBuilder().apply {
+                        setId("ep")
+                        setCreate(true)
+                        addCapability(Capability.CAP_SOURCE_NAME_SUPPORT)
+                        addCapability(Capability.CAP_SYNTHETIC_ENDPOINT)
+                        addMedia(media)
+                    }.build()
+
+                    handle(endpointRequest(endpoint))
+
+                    val ep = conference.getLocalEndpoint("ep").shouldNotBeNull()
+                    ep.transceiver.readOnlyStreamInformationStore.rtpExtensions shouldBe
+                        listOf(RtpExtension(1, RtpExtensionType.SSRC_AUDIO_LEVEL))
+                }
+            }
+        }
         context("A synthetic endpoint created with media, as jicofo signals it") {
             val media = Media.getBuilder().setType(MediaType.AUDIO)
                 .addPayloadType(
@@ -192,12 +217,7 @@ class Colibri2ConferenceHandlerTest : ConfigTest() {
                         setChannels(2)
                     }
                 )
-                .addRtpHdrExt(
-                    RTPHdrExtPacketExtension().apply {
-                        setID("1")
-                        setURI(URI("urn:ietf:params:rtp-hdrext:ssrc-audio-level"))
-                    }
-                )
+                .addRtpHdrExt(headerExtension("1", RtpExtensionType.SSRC_AUDIO_LEVEL))
                 .build()
             val endpoint = Colibri2Endpoint.getBuilder().apply {
                 setId("agent")
@@ -403,6 +423,11 @@ class Colibri2ConferenceHandlerTest : ConfigTest() {
             videobridge.relay.relay-id = "test-relay"
             videobridge.relay.region = "test-region"
         """.trimIndent()
+
+        fun headerExtension(id: String, type: RtpExtensionType) = RTPHdrExtPacketExtension().apply {
+            setID(id)
+            setURI(URI(type.uri))
+        }
 
         /** An audio media source with a single SSRC, as jicofo signals it. */
         fun audioSource(name: String, ssrc: Long, synthetic: Boolean): MediaSource = MediaSource.getBuilder()
