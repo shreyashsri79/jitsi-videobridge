@@ -423,7 +423,8 @@ class Colibri2ConferenceHandler(
 
     private fun RTPHdrExtPacketExtension.toRtpExtension(): RtpExtension? {
         val type = createFromUri(uri.toString()) ?: return null
-        return RtpExtension(java.lang.Byte.valueOf(id), type)
+        val extensionId = id?.toByteOrNull() ?: return null
+        return RtpExtension(extensionId, type)
     }
 
     /**
