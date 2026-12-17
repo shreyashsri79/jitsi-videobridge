@@ -550,11 +550,11 @@ public class EndpointMessageTransport
             // We install the handler first, otherwise the 'ready' might fire after we check it but before we
             //  install the handler
             dataChannel.onDataChannelEvents(this::notifyTransportChannelConnected);
+            dataChannel.onDataChannelMessage(this);
             if (dataChannel.isReady())
             {
                 notifyTransportChannelConnected();
             }
-            dataChannel.onDataChannelMessage(this);
         }
         else if (prevDataChannel == dataChannel)
         {
