@@ -154,7 +154,6 @@ abstract class AbstractEndpoint protected constructor(
             val videoType = videoTypeCache[mediaSourceDesc.sourceName]
             if (videoType != null) {
                 mediaSourceDesc.videoType = videoType
-                videoTypeCache.remove(mediaSourceDesc.sourceName)
             }
         }
     }
