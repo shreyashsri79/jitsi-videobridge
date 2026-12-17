@@ -110,6 +110,16 @@ class EndpointTest : ConfigTest() {
                     sender.mediaSources.single().videoType shouldBe VideoType.DESKTOP
                 }
             }
+            should("carry the type over when a source changes its primary SSRC twice") {
+                withSender { sender ->
+                    sender.mediaSources = arrayOf(videoSource("sender-v0", 5000L))
+                    sender.setVideoType("sender-v0", VideoType.DESKTOP)
+                    sender.mediaSources = arrayOf(videoSource("sender-v0", 5001L))
+                    sender.mediaSources.single().videoType shouldBe VideoType.DESKTOP
+                    sender.mediaSources = arrayOf(videoSource("sender-v0", 5002L))
+                    sender.mediaSources.single().videoType shouldBe VideoType.DESKTOP
+                }
+            }
             should("keep the type when a source is removed and added again") {
                 withSender { sender ->
                     sender.mediaSources = arrayOf(videoSource("sender-v1", 5000L))
