@@ -41,6 +41,11 @@ public class Shutdown
     @Consumes(MediaType.APPLICATION_JSON)
     public Response shutdown(ShutdownJson shutdown, @Context HttpServletRequest request)
     {
+        if (shutdown.isGraceful == null)
+        {
+            return Response.status(HttpStatus.BAD_REQUEST_400).build();
+        }
+
         try
         {
             videobridge.shutdown(shutdown.isGraceful);
