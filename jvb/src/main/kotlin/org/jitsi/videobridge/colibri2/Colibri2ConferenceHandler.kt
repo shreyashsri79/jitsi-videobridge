@@ -28,7 +28,6 @@ import org.jitsi.videobridge.AbstractEndpoint
 import org.jitsi.videobridge.Conference
 import org.jitsi.videobridge.dcsctp.DcSctpTransport
 import org.jitsi.videobridge.relay.AudioSourceDesc
-import org.jitsi.videobridge.relay.Relay
 import org.jitsi.videobridge.relay.RelayConfig
 import org.jitsi.videobridge.relay.SyntheticSourceKind
 import org.jitsi.videobridge.sctp.SctpConfig
@@ -169,6 +168,19 @@ class Colibri2ConferenceHandler(
         )
     }.build()
 
+    /** Validate before registering the endpoint or relay so a rejected create leaves the ID free. */
+    private fun validateSctp(sctp: Sctp, isRelay: Boolean) {
+        if (!SctpConfig.config.enabled) {
+            throw IqProcessingException(Condition.feature_not_implemented, "SCTP support is not configured")
+        }
+        if (!isRelay && sctp.role != null && sctp.role != Sctp.Role.SERVER) {
+            throw IqProcessingException(Condition.feature_not_implemented, "Unsupported SCTP role: ${sctp.role}")
+        }
+        if (sctp.port != null && sctp.port != DcSctpTransport.DEFAULT_SCTP_PORT) {
+            throw IqProcessingException(Condition.bad_request, "Specific SCTP port requested, not supported.")
+        }
+    }
+
     /**
      * Process a colibri2 Endpoint in a conference-modify, return the response to be put in
      * the conference-modified.
@@ -208,6 +220,8 @@ class Colibri2ConferenceHandler(
             if (!c2endpoint.hasCapability(Capability.CAP_SOURCE_NAME_SUPPORT)) {
                 throw IqProcessingException(Condition.bad_request, "Source name support is mandatory.")
             }
+            val sctp = transport?.sctp
+            sctp?.let { validateSctp(it, isRelay = false) }
 
             val ssrcRewriting = c2endpoint.hasCapability(Capability.CAP_SSRC_REWRITING_SUPPORT)
             val privateAddresses = c2endpoint.hasCapability(Capability.CAP_PRIVATE_ADDRESS_CONNECTIVITY)
@@ -225,26 +239,7 @@ class Colibri2ConferenceHandler(
                 c2endpoint.statsId?.let {
                     statsId = it
                 }
-                transport?.sctp?.let { sctp ->
-                    if (!SctpConfig.config.enabled) {
-                        throw IqProcessingException(
-                            Condition.feature_not_implemented,
-                            "SCTP support is not configured"
-                        )
-                    }
-                    if (sctp.role != null && sctp.role != Sctp.Role.SERVER) {
-                        throw IqProcessingException(
-                            Condition.feature_not_implemented,
-                            "Unsupported SCTP role: ${sctp.role}"
-                        )
-                    }
-                    if (sctp.port != null && sctp.port != DcSctpTransport.DEFAULT_SCTP_PORT) {
-                        throw IqProcessingException(
-                            Condition.bad_request,
-                            "Specific SCTP port requested, not supported."
-                        )
-                    }
-
+                if (sctp != null) {
                     createSctpConnection()
                 }
             }
@@ -441,57 +436,38 @@ class Colibri2ConferenceHandler(
             return respBuilder.build()
         }
 
-        val relay: Relay?
-        if (c2relay.create) {
-            if (conference.getRelay(c2relay.id) != null) {
-                throw IqProcessingException(Condition.conflict, "Relay with ID ${c2relay.id} already exists")
-            }
+        val existingRelay = conference.getRelay(c2relay.id)
+        if (c2relay.create && existingRelay != null) {
+            throw IqProcessingException(Condition.conflict, "Relay with ID ${c2relay.id} already exists")
+        }
+        if (!c2relay.create && existingRelay == null) {
+            if (ignoreUnknownRelays) return respBuilder.build()
+            // TODO: this should be Condition.item_not_found but this conflicts with some error codes from the Muc.
+            throw IqProcessingException(Condition.bad_request, "Unknown relay ${c2relay.id}")
+        }
+
+        val sctp = c2relay.transport?.sctp
+        sctp?.let { validateSctp(it, isRelay = true) }
+        val relay = existingRelay ?: run {
             val transport = c2relay.transport ?: throw IqProcessingException(
                 Condition.bad_request,
                 "Attempt to create relay ${c2relay.id} with no <transport>"
             )
 
-            relay = conference.createRelay(
+            conference.createRelay(
                 c2relay.id,
                 c2relay.meshId,
                 transport.iceControlling,
                 transport.useUniquePort
             )
-        } else {
-            relay = conference.getRelay(c2relay.id)
         }
-
-        if (relay == null) {
-            if (ignoreUnknownRelays) {
-                return respBuilder.build()
-            } else {
-                // TODO: this should be Condition.item_not_found but this conflicts with some error codes from the Muc.
-                throw IqProcessingException(Condition.bad_request, "Unknown relay ${c2relay.id}")
-            }
-        }
-
-        c2relay.transport?.sctp?.let { sctp ->
-            if (!SctpConfig.config.enabled) {
-                throw IqProcessingException(
-                    Condition.feature_not_implemented,
-                    "SCTP support is not configured"
-                )
-            }
-            if (sctp.port != null && sctp.port != DcSctpTransport.DEFAULT_SCTP_PORT) {
-                throw IqProcessingException(
-                    Condition.bad_request,
-                    "Specific SCTP port requested, not supported."
-                )
-            }
-
-            relay.createSctpConnection(sctp)
-        }
+        sctp?.let { relay.createSctpConnection(it) }
 
         c2relay.transport?.iceUdpTransport?.let { relay.setTransportInfo(it) }
         if (c2relay.create) {
             val transBuilder = Transport.getBuilder()
             transBuilder.setIceUdpExtension(relay.describeTransport())
-            c2relay.transport?.sctp?.let {
+            sctp?.let {
                 val role = if (it.role == Sctp.Role.CLIENT) {
                     Sctp.Role.SERVER
                 } else {
