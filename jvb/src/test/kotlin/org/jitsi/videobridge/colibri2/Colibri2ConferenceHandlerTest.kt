@@ -15,6 +15,7 @@
  */
 package org.jitsi.videobridge.colibri2
 
+import io.kotest.assertions.assertSoftly
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -31,6 +32,7 @@ import org.jitsi.utils.logging2.LoggerImpl
 import org.jitsi.utils.logging2.createLogger
 import org.jitsi.videobridge.Conference
 import org.jitsi.videobridge.Videobridge
+import org.jitsi.videobridge.dcsctp.DcSctpTransport
 import org.jitsi.videobridge.relay.AudioSourceDesc
 import org.jitsi.videobridge.relay.Relay
 import org.jitsi.videobridge.relay.RelayedEndpoint
@@ -44,6 +46,7 @@ import org.jitsi.xmpp.extensions.colibri2.ConferenceModifyIQ
 import org.jitsi.xmpp.extensions.colibri2.Endpoints
 import org.jitsi.xmpp.extensions.colibri2.Media
 import org.jitsi.xmpp.extensions.colibri2.MediaSource
+import org.jitsi.xmpp.extensions.colibri2.Sctp
 import org.jitsi.xmpp.extensions.colibri2.Sources
 import org.jitsi.xmpp.extensions.colibri2.Transport
 import org.jitsi.xmpp.extensions.jingle.PayloadTypePacketExtension
@@ -73,7 +76,57 @@ class Colibri2ConferenceHandlerTest : ConfigTest() {
         handler.handleConferenceModifyIQ(iq).first.type shouldBe IQ.Type.result
     }
 
+    private fun rejectInvalidSctpPort(iq: ConferenceModifyIQ) {
+        // Keep the conference open for the retry. An empty conference expires on a failed modify.
+        handle(endpointRequest(createEndpoint("existing", synthetic = true)))
+        val (response, expire) = handler.handleConferenceModifyIQ(iq)
+        response.type shouldBe IQ.Type.error
+        response.error.condition shouldBe StanzaError.Condition.bad_request
+        expire shouldBe false
+    }
+
     init {
+        should("allow an endpoint create retry after rejecting an unsupported SCTP port") {
+            fun request(port: Int) = endpointRequest(
+                Colibri2Endpoint.getBuilder().apply {
+                    setId("ep")
+                    setCreate(true)
+                    addCapability(Capability.CAP_SOURCE_NAME_SUPPORT)
+                    setTransport(sctpTransport(port))
+                }.build()
+            )
+
+            val port = DcSctpTransport.DEFAULT_SCTP_PORT
+            rejectInvalidSctpPort(request(port + 1))
+            assertSoftly {
+                conference.getLocalEndpoint("ep").shouldBeNull()
+                handle(request(port))
+            }
+            conference.getLocalEndpoint("ep").shouldNotBeNull()
+        }
+        should("allow a relay create retry after rejecting an unsupported SCTP port") {
+            withNewConfig(RELAY_CONFIG) {
+                fun request(port: Int) = ConferenceModifyIQ.builder("id").apply {
+                    setMeetingId("meeting")
+                    addRelay(
+                        Colibri2Relay.getBuilder().apply {
+                            setId(RELAY_ID)
+                            setCreate(true)
+                            setTransport(sctpTransport(port))
+                        }.build()
+                    )
+                }.build()
+
+                val port = DcSctpTransport.DEFAULT_SCTP_PORT
+                rejectInvalidSctpPort(request(port + 1))
+                assertSoftly {
+                    conference.getRelay(RELAY_ID).shouldBeNull()
+                    handle(request(port))
+                }
+                conference.getRelay(RELAY_ID).shouldNotBeNull()
+            }
+        }
+
         context("The kind of a synthetic audio source") {
             context("of a local endpoint") {
                 should("be agent when the endpoint is synthetic") {
@@ -423,6 +476,11 @@ class Colibri2ConferenceHandlerTest : ConfigTest() {
             videobridge.relay.relay-id = "test-relay"
             videobridge.relay.region = "test-region"
         """.trimIndent()
+
+        fun sctpTransport(port: Int): Transport = Transport.getBuilder().apply {
+            setIceControlling(true)
+            setSctp(Sctp.Builder().setPort(port).setRole(Sctp.Role.SERVER).build())
+        }.build()
 
         fun headerExtension(id: String, type: RtpExtensionType) = RTPHdrExtPacketExtension().apply {
             setID(id)
