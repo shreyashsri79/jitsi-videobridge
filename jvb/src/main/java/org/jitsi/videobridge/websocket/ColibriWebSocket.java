@@ -51,7 +51,7 @@ public class ColibriWebSocket implements Session.Listener.AutoDemanding
     private Instant lastSendTime = Instant.MIN;
 
     /** The recurring task to send pings on the connection, if needed. */
-    private ScheduledFuture<?> pinger = null;
+    private volatile ScheduledFuture<?> pinger = null;
 
     /** The {@link Session} associated with this socket, set once the upgrade completes. */
     private volatile Session session;
@@ -112,10 +112,27 @@ public class ColibriWebSocket implements Session.Listener.AutoDemanding
     public void onWebSocketClose(int statusCode, String reason)
     {
         session = null;
+        cancelPinger();
         eventHandler.webSocketClosed(this, statusCode, reason);
-        if (pinger != null)
+    }
+
+    /** Stop sending pings immediately, even if Jetty delivers the close callback later. */
+    public void close(int statusCode, String reason)
+    {
+        cancelPinger();
+        Session s = session;
+        if (s != null)
         {
-            pinger.cancel(true);
+            s.close(statusCode, reason, Callback.NOOP);
+        }
+    }
+
+    private void cancelPinger()
+    {
+        ScheduledFuture<?> task = pinger;
+        if (task != null)
+        {
+            task.cancel(true);
         }
     }
 
@@ -166,11 +183,8 @@ public class ColibriWebSocket implements Session.Listener.AutoDemanding
     @Override
     public void onWebSocketError(Throwable cause)
     {
+        cancelPinger();
         eventHandler.webSocketError(this, cause);
-        if (pinger != null)
-        {
-            pinger.cancel(true);
-        }
     }
 
     public interface EventHandler

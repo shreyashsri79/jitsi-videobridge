@@ -17,7 +17,6 @@ package org.jitsi.videobridge.relay
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.fasterxml.jackson.databind.node.ObjectNode
-import org.eclipse.jetty.websocket.api.Callback
 import org.eclipse.jetty.websocket.client.ClientUpgradeRequest
 import org.eclipse.jetty.websocket.client.WebSocketClient
 import org.eclipse.jetty.websocket.core.CloseStatus
@@ -71,6 +70,7 @@ class RelayMessageTransport(
      * Use to synchronize access to [webSocket]
      */
     private val webSocketSyncRoot = Any()
+    private var closed = false
 
     /**
      * Whether the last active transport channel (i.e. the last to receive a
@@ -92,28 +92,20 @@ class RelayMessageTransport(
      * Connect the bridge channel message to the websocket URL specified
      */
     fun connectToWebsocket(url: String) {
-        if (this.url != null && this.url == url) {
-            return
+        synchronized(webSocketSyncRoot) {
+            if (closed || this.url == url) return
+            this.url = url
+            doConnect(url)
         }
-        this.url = url
-
-        doConnect()
     }
 
-    private fun doConnect() {
-        val url = this.url ?: throw IllegalStateException("Cannot connect Relay transport when no URL set")
-
-        webSocket?.let {
-            logger.warn("Re-connecting while webSocket != null, possible leak.")
-            webSocket = null
-        }
-
-        ColibriWebSocket(relay.id, this).also {
-            webSocketClient.connect(it, URI(url), ClientUpgradeRequest())
-            synchronized(webSocketSyncRoot) {
-                webSocket = it
-            }
-        }
+    /** Called with [webSocketSyncRoot] held so a reconnect cannot race shutdown. */
+    private fun doConnect(url: String) {
+        val previous = webSocket
+        val ws = ColibriWebSocket(relay.id, this)
+        webSocketClient.connect(ws, URI(url), ClientUpgradeRequest())
+        webSocket = ws
+        previous?.close(CloseStatus.NORMAL, "replaced")
     }
 
     /**
@@ -306,14 +298,19 @@ class RelayMessageTransport(
      */
     override fun webSocketConnected(ws: ColibriWebSocket) {
         synchronized(webSocketSyncRoot) {
+            if (closed) {
+                ws.close(CloseStatus.SHUTDOWN, RELAY_CLOSED)
+                return
+            }
             // If we already have a web-socket, discard it and use the new one.
             if (ws != webSocket) {
-                if (webSocket != null) {
-                    logger.info("Replacing an existing websocket.")
-                    webSocket?.session?.close(CloseStatus.NORMAL, "replaced", Callback.NOOP)
-                }
+                val previous = webSocket
                 webSocketLastActive = true
                 webSocket = ws
+                if (previous != null) {
+                    logger.info("Replacing an existing websocket.")
+                    previous.close(CloseStatus.NORMAL, "replaced")
+                }
                 sendMessage(ws, createServerHello())
             } else {
                 logger.warn("Websocket already connected.")
@@ -337,24 +334,21 @@ class RelayMessageTransport(
      */
     override fun webSocketClosed(ws: ColibriWebSocket, statusCode: Int, reason: String) {
         synchronized(webSocketSyncRoot) {
-            if (ws == webSocket) {
-                webSocket = null
-                webSocketLastActive = false
-                logger.debug { "Web socket closed, statusCode $statusCode ( $reason)." }
-                // 1000 is normal, 1001 is e.g. a tab closing. 1005 is "No Status Rcvd" and we see the majority of
-                // sockets close this way.
-                if (statusCode == 1000 || statusCode == 1001 || statusCode == 1005) {
-                    VideobridgeMetrics.colibriWebSocketCloseNormal.inc()
-                } else {
-                    VideobridgeMetrics.colibriWebSocketCloseAbnormal.inc()
-                }
+            if (ws != webSocket) return
+            webSocket = null
+            webSocketLastActive = false
+            logger.debug { "Web socket closed, statusCode $statusCode ( $reason)." }
+            // 1000 is normal, 1001 is e.g. a tab closing. 1005 is "No Status Rcvd".
+            if (statusCode == 1000 || statusCode == 1001 || statusCode == 1005) {
+                VideobridgeMetrics.colibriWebSocketCloseNormal.inc()
+            } else {
+                VideobridgeMetrics.colibriWebSocketCloseAbnormal.inc()
             }
-        }
 
-        // This check avoids trying to establish a new WS when the closing of the existing WS races the signaling to
-        // expire the relay. 1001 with RELAY_CLOSED means that the remote side willingly closed the socket.
-        if (statusCode != 1001 || reason != RELAY_CLOSED) {
-            doConnect()
+            // Only the active side has a URL. Don't reconnect if the peer expired its relay.
+            if (statusCode != CloseStatus.SHUTDOWN || reason != RELAY_CLOSED) {
+                url?.let { doConnect(it) }
+            }
         }
     }
 
@@ -369,13 +363,12 @@ class RelayMessageTransport(
     override fun close() {
         super.close()
         synchronized(webSocketSyncRoot) {
-            if (webSocket != null) {
-                // 410 Gone indicates that the resource requested is no longer
-                // available and will not be available again.
-                webSocket?.session?.close(CloseStatus.SHUTDOWN, RELAY_CLOSED, Callback.NOOP)
-                webSocket = null
-                logger.debug { "Relay expired, closed colibri web-socket." }
-            }
+            closed = true
+            val ws = webSocket ?: return
+            webSocket = null
+            webSocketLastActive = false
+            ws.close(CloseStatus.SHUTDOWN, RELAY_CLOSED)
+            logger.debug { "Relay expired, closed colibri web-socket." }
         }
     }
 
